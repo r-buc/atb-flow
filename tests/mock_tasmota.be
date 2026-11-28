@@ -101,8 +101,8 @@ class MockTasmota
     end
 
     def emit_ble_tele(payload)
-        if self._rules.contains("?#mac")
-            self._rules["?#mac"]("mac", "?#mac", payload)
+        if self._rules.contains("Time") && payload.contains("Time")
+            self._rules["Time"](payload["Time"], "Time", payload)
         end
     end
 

@@ -20,9 +20,11 @@ class SensorManager
     tasmota.add_cmd('SensorStatus',    /cmd, idx, payload -> self.cmd_sensor_status())
 
     # tasmota32s3-bluetooth.bin (USE_BLE_ESP32 / xsns_62_esp32_mi_ble.ino) publishes BLE
-    # sensors via TELE/SENSOR rules rather than tasmota.read_sensors() (FUNC_JSON_APPEND).
+    # sensors via TELE/SENSOR rule events rather than tasmota.read_sensors() (FUNC_JSON_APPEND).
+    # The sensor name key varies per device and map iteration order is not stable, but every
+    # SENSOR payload starts with a "Time" key, so a single-key rule fires for all of them.
     try
-      tasmota.add_rule("?#mac", /val, trig, payload -> self._on_ble_rule(payload), "atb_sensors_ble")
+      tasmota.add_rule("Time", /val, trig, payload -> self._on_ble_rule(payload), "atb_sensors_tele")
     except ..
     end
 
@@ -163,7 +165,7 @@ class SensorManager
     return nil
   end
 
-  def _extract_ble_entry(k, v, now_ms)
+  def _extract_ble_entry(k, v)
     var mac_raw = nil
     if v.contains("MAC")
       mac_raw = v["MAC"]
@@ -181,10 +183,6 @@ class SensorManager
     var rssi = v.contains("RSSI")        && v["RSSI"] != nil        ? int(v["RSSI"])         : nil
     var pkt_t = v.contains("Time")       && v["Time"] != nil        ? int(v["Time"])         : nil
 
-    if temp != nil || hum != nil
-      self._ble_last_seen[mac] = now_ms
-    end
-
     return {
       "key": k,
       "mac": mac,
@@ -197,20 +195,23 @@ class SensorManager
     }
   end
 
+  # BLE driver status messages also carry a MAC but no readings; only cache entries
+  # with a measurement so they neither overwrite valid data nor show up as sensors.
+  def _ingest_ble_entry(k, v, now_ms)
+    var entry = self._extract_ble_entry(k, v)
+    if entry == nil || (entry["temp"] == nil && entry["hum"] == nil) return nil end
+    self._ble_last_seen[entry["mac"]] = now_ms
+    self._ble_cache[entry["mac"]] = entry
+    return entry
+  end
+
   def _on_ble_rule(payload)
-    if payload == nil || type(payload) != 'instance' || classname(payload) != 'map'
-      return
-    end
+    if !self._is_map(payload) return end
     var now_ms = tasmota.millis()
     for k : payload.keys()
       var v = payload[k]
-      if type(v) != 'instance' || classname(v) != 'map'
-        continue
-      end
-      var entry = self._extract_ble_entry(k, v, now_ms)
-      if entry != nil
-        self._ble_cache[entry["mac"]] = entry
-      end
+      if !self._is_map(v) continue end
+      self._ingest_ble_entry(k, v, now_ms)
     end
   end
 
@@ -257,9 +258,8 @@ class SensorManager
       end
 
       # MI32 BLE entries when !USE_BLE_ESP32 (xsns_62_esp32_mi.ino includes them in read_sensors)
-      var entry = self._extract_ble_entry(k, v, now_ms)
+      var entry = self._ingest_ble_entry(k, v, now_ms)
       if entry != nil
-        self._ble_cache[entry["mac"]] = entry
         ble[entry["mac"]] = entry
       end
     end

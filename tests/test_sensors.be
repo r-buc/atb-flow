@@ -46,7 +46,7 @@ check("SensorScan command registered",         global.tasmota._cmds.contains('Se
 check("SensorMap command registered",          global.tasmota._cmds.contains('SensorMap'))
 check("SensorWaterbath command registered",    global.tasmota._cmds.contains('SensorWaterbath'))
 check("SensorStatus command registered",       global.tasmota._cmds.contains('SensorStatus'))
-check("BLE rule ?#mac registered",             global.tasmota._rules.contains('?#mac'))
+check("BLE rule Time registered",              global.tasmota._rules.contains('Time'))
 
 # ---------------------------------------------------------------------------
 # 2. SensorScan (DS18B20 + MI32 BLE via both TELE rule and read_sensors)
@@ -89,6 +89,10 @@ global.tasmota.emit_ble_tele({
         "RSSI": -58
     }
 })
+
+# BLE driver status messages carry a MAC but no readings and must be ignored
+sm._on_ble_rule({"BLEOperation": {"MAC": "a4:c1:38:00:00:01", "opid": "11"}})
+check("BLE status message without readings ignored", !sm.read_raw()['ble'].contains('A4C138000001'))
 
 global.tasmota._cmds['SensorScan']('SensorScan', 1, '')
 var scan = json.load(global.tasmota.last_response)['SensorScan']
