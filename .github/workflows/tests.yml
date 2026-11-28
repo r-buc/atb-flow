@@ -34,10 +34,11 @@ jobs:
           cd berry
           make
 
-      - name: Run Berry unit tests (gateway.be & sensors.be)
+      - name: Run Berry unit tests
         run: |
           ./berry/berry -m tests:. tests/test_gateway.be
           ./berry/berry -m tests:. tests/test_sensors.be
+          ./berry/berry -m tests:. tests/test_webui.be
 
       - name: Run Python unit tests
         run: python3 -m unittest discover -s tests -p "test_*.py" -v

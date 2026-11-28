@@ -28,8 +28,8 @@ for file in *.be; do
 done
 curl -sS -G -H "$REFERER_HEADER" "http://$TASMOTA_HOST:$TASMOTA_PORT/cm" --data-urlencode 'cmnd=brrestart'; echo
 
-echo "Uploading Berry script files"
-for file in *.be; do
+echo "Uploading Berry script and web UI files"
+for file in *.be atb_flow.html; do
     [ -f "$file" ] || continue
     fsize=$(stat -c%s "$file")
     echo "  -> $file ($fsize bytes)"

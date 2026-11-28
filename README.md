@@ -51,6 +51,14 @@ Die Hardwarekosten bei 4 HKV und 12 Heizkreisen liegen bei unter 400 €.
 
 ---
 
+## Tasmota-Weboberfläche
+
+Nach `./deploy.sh` zeigt die Tasmota-Startseite die zuletzt bestätigte, geschätzte Ventilöffnung pro kalibriertem Kanal (`0 %` geschlossen, `100 %` offen). Das ist keine direkte Positionsmessung.
+
+Über **ATB-Flow Circuits & Rooms** auf der Startseite gelangt man im Admin-Webmodus zum Editor. Vorlauf- und Rücklauffühler, BLE-Sensoren und Heizkreise lassen sich per Drag-and-drop oder durch Antippen und anschließende Auswahl eines Felds zuordnen. **Save layout** speichert die Zuordnung und optionalen Raum-Solltemperaturen (5–30 °C) in `sensors.json`. Die Solltemperaturen lösen noch keine automatische Regelung aus.
+
+**Set** fährt ein kalibriertes Ventil manuell auf den gewählten Öffnungsgrad und speichert den Sollwert unter `circuits` in `sensors.json`. **Clear** löscht die manuelle Vorgabe, ohne das Ventil zu bewegen. Beim Neustart wird kein Stellbefehl wiederholt. Bei Handbetrieb den erforderlichen Mindestvolumenstrom der Wärmepumpe beachten.
+
 ## 🔧 CLI-Tools (`tools/`) & On-Device-Commands
 
 * **On-Device Tasmota-Commands (`gateway.be` + `valve_cal.be` + `sensors.be`)**:

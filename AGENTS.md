@@ -16,6 +16,11 @@
 - **Identifying Native Modules**: To definitively check if a Berry module exists in Tasmota firmware, do not rely on guesses. Search the Tasmota source code (e.g., `lib/libesp32/berry/default/be_modtab.c` or similar) for `be_native_module(<module_name>)` or check for definitions in the Tasmota `lib/libesp32/berry/` directory.
 - **Regex & Memory Constraints**: Be extremely cautious with regex on resource-constrained MCUs. Always use non-greedy matches (e.g., `.*?`) instead of greedy matches (e.g., `.*`) to prevent massive backtracking. Greedy unbounded regexes over payloads will rapidly exhaust MCU memory, triggering GC panics (`be_gc_collect`) and crashing the device.
 
+## Tasmota Web UI
+
+- Verify web hooks, native APIs, and request authentication against the target firmware version. Use `web_sensor` for cheap main-page status and a privileged route for configuration or manual controls.
+- Store room targets separately from live actuator commands. Until a controller exists, saving a target must not move a valve. Document whether manual settings are reapplied after a restart.
+
 ## CI / Test Validation
 
 - Unless the user explicitly says otherwise, create a pull request when the task is complete.

@@ -275,8 +275,13 @@ class DumbValveGateway
     }))
   end
 
+  def drive_busy()
+    var state = self.cal_state["state"]
+    return self.is_moving || (state != "IDLE" && state != "DONE" && state != "ERROR" && state != "STOPPED")
+  end
+
   def cmd_raw_drive(payload)
-    if self.is_moving
+    if self.drive_busy()
       tasmota.resp_cmnd(json.dump({"error": "BUSY"}))
       return
     end
@@ -341,7 +346,7 @@ class DumbValveGateway
   end
 
   def cmd_valve_cal(payload)
-    if self.is_moving
+    if self.drive_busy()
       tasmota.resp_cmnd(json.dump({"error": "BUSY"}))
       return
     end
@@ -507,10 +512,11 @@ class DumbValveGateway
       self.cal_state["state"] = "POS_TOUCH"
       log(string.format("GW: ValveCal ch=%d open done (%dms, T_hub_auf=%dms) -> moving to touch (%dms)",
         ctx["ch"], t_open_total, t_hub_auf, t_touch), 2)
-      tasmota.set_timer(400, / -> self._start_drive(
-        ctx["ch"], "close", t_touch, ctx["i_stall_close_ma"], 1000, ctx["sample_ms"], nil,
-        /d2 -> self._cal_done(ctx)
-      ))
+      tasmota.set_timer(400, def()
+        if self.cal_state["state"] != "POS_TOUCH" || self._drive != d return end
+        self._start_drive(ctx["ch"], "close", t_touch, ctx["i_stall_close_ma"], 1000, ctx["sample_ms"], nil,
+          /d2 -> self._cal_done(ctx))
+      end)
     else
       self._cal_done(ctx)
     end
@@ -527,7 +533,7 @@ class DumbValveGateway
   # -------------------------------------------------------------------------
 
   def cmd_valve_pos(payload)
-    if self.is_moving
+    if self.drive_busy()
       tasmota.resp_cmnd(json.dump({"error": "BUSY"}))
       return
     end
@@ -540,28 +546,25 @@ class DumbValveGateway
       tasmota.resp_cmnd(json.dump({"error": "INVALID_ARGS"}))
       return
     end
+    tasmota.resp_cmnd(json.dump(self.move_valve(int(p["ch"]), real(p["pos"]))))
+  end
 
-    var ch = int(p["ch"])
+  # Starts a non-blocking move and returns {"ValvePos": {...}} or {"error": ...}.
+  def move_valve(ch, pos)
+    if self.drive_busy() return {"error": "BUSY"} end
     var ch_key = str(ch)
-    if !self.ch_pins.contains(ch)
-      tasmota.resp_cmnd(json.dump({"error": "INVALID_CHANNEL"}))
-      return
-    end
-    if !self.profiles.contains(ch_key)
-      tasmota.resp_cmnd(json.dump({"error": "NOT_CALIBRATED"}))
-      return
-    end
+    if !self.ch_pins.contains(ch) return {"error": "INVALID_CHANNEL"} end
+    if !self.profiles.contains(ch_key) return {"error": "NOT_CALIBRATED"} end
 
     var cal = self.profiles[ch_key]
     var u_old = real(cal["current_pos_pct"])
-    var u_new = real(p["pos"])
+    var u_new = pos
     if u_new < 0.0 u_new = 0.0 end
     if u_new > 100.0 u_new = 100.0 end
     var delta_u = u_new - u_old
 
     if math.abs(delta_u) < 0.1
-      tasmota.resp_cmnd(json.dump({"ValvePos": {"status": "NOOP", "ch": ch, "pos": u_old}}))
-      return
+      return {"ValvePos": {"status": "NOOP", "ch": ch, "pos": u_old}}
     end
 
     var dir = delta_u > 0.0 ? "open" : "close"
@@ -586,9 +589,12 @@ class DumbValveGateway
 
     self.cal_state = {"state": "MOVING", "ch": ch, "error": nil}
     self._start_drive(ch, dir, max_ms, cutoff_ma, inrush_ms, 50, nil,
-      /d -> self._pos_done(ch_key, u_new, full_sync, cal))
+      /d -> self._pos_done(ch_key, u_new, full_sync, cal, d))
+    if self.cal_state["state"] == "ERROR"
+      return {"error": self.cal_state["error"]}
+    end
 
-    tasmota.resp_cmnd(json.dump({
+    return {
       "ValvePos": {
         "status": "STARTED",
         "ch": ch,
@@ -597,16 +603,28 @@ class DumbValveGateway
         "dir": dir,
         "max_ms": max_ms
       }
-    }))
+    }
   end
 
-  def _pos_done(ch_key, target_pct, full_sync, cal)
+  def _pos_failed(d, allow_cutoff)
+    var reason = d["stop_reason"]
+    if reason == "TIME_LIMIT" || (allow_cutoff && reason == "CURRENT_CUTOFF") return false end
+    self.cal_state["state"] = "ERROR"
+    self.cal_state["error"] = reason
+    return true
+  end
+
+  def _pos_done(ch_key, target_pct, full_sync, cal, d)
+    if self._pos_failed(d, full_sync) return end
     if full_sync && target_pct >= 100.0 && int(cal["t_touch_ms"]) > 0
       var t_touch = int(cal["t_touch_ms"])
-      tasmota.set_timer(300, / -> self._start_drive(
-        int(ch_key), "close", t_touch, real(cal["i_stall_close_ma"]), 1000, 50, nil,
-        /d2 -> self._pos_finalize(ch_key, target_pct)
-      ))
+      tasmota.set_timer(300, def()
+        if self.cal_state["state"] != "MOVING" || self._drive != d return end
+        self._start_drive(int(ch_key), "close", t_touch, real(cal["i_stall_close_ma"]), 1000, 50, nil,
+          def(touch_drive)
+            if !self._pos_failed(touch_drive, false) self._pos_finalize(ch_key, target_pct) end
+          end)
+      end)
       return
     end
     self._pos_finalize(ch_key, target_pct)

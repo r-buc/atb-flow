@@ -53,6 +53,8 @@ class MockTasmota
     var last_response
     var _wire
     var _wire_scan_enabled
+    var _drivers
+    var web_buf
 
     def init()
         self._cmds              = {}
@@ -65,6 +67,16 @@ class MockTasmota
         self.last_response      = nil
         self._wire              = MockWire(0x40)
         self._wire_scan_enabled = true
+        self._drivers           = []
+        self.web_buf            = ""
+    end
+
+    def add_driver(d)
+        if self._drivers.find(d) == nil self._drivers.push(d) end
+    end
+
+    def web_send(msg)
+        self.web_buf += str(msg)
     end
 
     def cmd(command_str)

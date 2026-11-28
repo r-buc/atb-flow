@@ -43,8 +43,13 @@ class SensorManager
   def _default_config()
     return {
       "ds18b20": {"vl": nil, "rl": {}},
-      "rooms": {}
+      "rooms": {},
+      "circuits": {}
     }
+  end
+
+  def _is_map(v)
+    return type(v) == 'instance' && classname(v) == 'map'
   end
 
   def _round2(val)
@@ -98,6 +103,9 @@ class SensorManager
         if data.contains("rooms") && type(data["rooms"]) == 'instance' && classname(data["rooms"]) == 'map'
           cfg["rooms"] = data["rooms"]
         end
+        if data.contains("circuits") && self._is_map(data["circuits"])
+          cfg["circuits"] = data["circuits"]
+        end
         self.config = cfg
       end
     except ..
@@ -105,13 +113,19 @@ class SensorManager
     end
   end
 
-  def _save_config()
+  def _save_config(config)
+    if config == nil config = self.config end
+    var f = nil
     try
-      var f = open(self.config_path, 'w')
-      f.write(json.dump(self.config))
+      var encoded = json.dump(config)
+      f = open(self.config_path, 'w')
+      f.write(encoded)
       f.close()
+      return true
     except .. as e, msg
+      if f != nil f.close() end
       log(string.format("SENS: Failed to save %s [%s]: %s", self.config_path, str(e), str(msg)), 1)
+      return false
     end
   end
 
@@ -270,7 +284,7 @@ class SensorManager
   def _find_ble_room(mac)
     for rname : self.config["rooms"].keys()
       var r = self.config["rooms"][rname]
-      if r != nil && r.contains("mac") && r["mac"] == mac
+      if r != nil && r.find("mac") != nil && r["mac"] == mac
         return rname
       end
     end
@@ -409,11 +423,13 @@ class SensorManager
       if p.contains("host_hkv")
         host_hkv = bool(p["host_hkv"])
       end
+      var target_temp = existing != nil ? existing.find("target_temp") : nil
       self.config["rooms"][rname] = {
         "mac": mac,
         "channels": channels,
         "allow_cooling": allow_cooling,
-        "host_hkv": host_hkv
+        "host_hkv": host_hkv,
+        "target_temp": target_temp
       }
       changed = true
     end
@@ -432,7 +448,10 @@ class SensorManager
       return
     end
 
-    self._save_config()
+    if !self._save_config()
+      tasmota.resp_cmnd(json.dump({"error": "SAVE_FAILED"}))
+      return
+    end
     tasmota.resp_cmnd(json.dump({"SensorMap": {"status": "OK", "config": self.config}}))
   end
 
@@ -562,9 +581,9 @@ class SensorManager
     var mapped_macs = {}
     for rname : self.config["rooms"].keys()
       var rcfg = self.config["rooms"][rname]
-      var mac = rcfg["mac"]
-      mapped_macs[mac] = true
-      if ble_raw.contains(mac)
+      var mac = rcfg.find("mac")
+      if mac != nil mapped_macs[mac] = true end
+      if mac != nil && ble_raw.contains(mac)
         var b = ble_raw[mac]
         var age = self._ble_age_s(mac, b["time"])
         var stale = (age != nil) ? (age > self.max_age_s) : false
@@ -580,7 +599,8 @@ class SensorManager
           "online": !stale && b["temp"] != nil,
           "channels": rcfg["channels"],
           "allow_cooling": rcfg["allow_cooling"],
-          "host_hkv": rcfg["host_hkv"]
+          "host_hkv": rcfg["host_hkv"],
+          "target_temp": rcfg.find("target_temp")
         }
       else
         rooms_out[rname] = {
@@ -595,7 +615,8 @@ class SensorManager
           "online": false,
           "channels": rcfg["channels"],
           "allow_cooling": rcfg["allow_cooling"],
-          "host_hkv": rcfg["host_hkv"]
+          "host_hkv": rcfg["host_hkv"],
+          "target_temp": rcfg.find("target_temp")
         }
       end
     end
@@ -603,7 +624,14 @@ class SensorManager
     var unmapped_ble = []
     for mac : ble_raw.keys()
       if !mapped_macs.contains(mac)
-        unmapped_ble.push({"mac": mac, "key": ble_raw[mac]["key"], "rssi": ble_raw[mac]["rssi"]})
+        var b = ble_raw[mac]
+        unmapped_ble.push({
+          "mac": mac,
+          "key": b["key"],
+          "rssi": b["rssi"],
+          "temp": b["temp"] != nil ? self._round2(b["temp"]) : nil,
+          "hum": b["hum"] != nil ? self._round2(b["hum"]) : nil
+        })
       end
     end
 
@@ -614,6 +642,120 @@ class SensorManager
       "unmapped_ds18b20": unmapped_ds,
       "unmapped_ble": unmapped_ble
     }
+  end
+
+  # -------------------------------------------------------------------------
+  # Web UI layout (whole-config replace) & manual valve overrides
+  # -------------------------------------------------------------------------
+
+  def _ds_entry(old_entry, raw_id)
+    var sid = self.normalize_id(raw_id)
+    if sid == "" return nil end
+    var offset = 0.0
+    if old_entry != nil && old_entry["id"] == sid
+      offset = real(old_entry["offset"])
+    end
+    return {"id": sid, "offset": self._round2(offset)}
+  end
+
+  # layout: {"vl": id|nil, "rl": {"1": id}, "rooms": {name: {"mac", "channels", "target_temp", "allow_cooling", "host_hkv"}}}
+  # Returns nil on success, otherwise an error code string. Calibration offsets of unchanged sensor IDs are kept.
+  def set_layout(layout)
+    if !self._is_map(layout) return "INVALID_ARGS" end
+    var old_ds = self.config["ds18b20"]
+    var ds = {"vl": nil, "rl": {}}
+    var used_ids = {}
+
+    var vl = layout.find("vl")
+    if vl != nil && str(vl) != ""
+      ds["vl"] = self._ds_entry(old_ds["vl"], vl)
+      if ds["vl"] == nil return "INVALID_ID" end
+      used_ids[ds["vl"]["id"]] = true
+    end
+
+    var rl = layout.find("rl", {})
+    if !self._is_map(rl) return "INVALID_ARGS" end
+    for k : rl.keys()
+      var ch = int(k)
+      if str(ch) != k || ch < 1 || ch > 4 return "INVALID_CHANNEL" end
+      if rl[k] == nil || str(rl[k]) == "" continue end
+      var entry = self._ds_entry(old_ds["rl"].find(str(ch)), rl[k])
+      if entry == nil return "INVALID_ID" end
+      if used_ids.contains(entry["id"]) return "DUPLICATE_ID" end
+      used_ids[entry["id"]] = true
+      ds["rl"][str(ch)] = entry
+    end
+
+    var rooms_in = layout.find("rooms", {})
+    if !self._is_map(rooms_in) return "INVALID_ARGS" end
+    var rooms = {}
+    var used_macs = {}
+    var used_chs = {}
+    for name : rooms_in.keys()
+      var rname = str(name)
+      if rname == "" || size(rname) > 32 return "INVALID_ROOM" end
+      var r = rooms_in[name]
+      if !self._is_map(r) return "INVALID_ROOM" end
+
+      var mac = nil
+      if r.find("mac") != nil && str(r["mac"]) != ""
+        mac = self.normalize_id(r["mac"])
+        if size(mac) != 12 return "INVALID_MAC" end
+        if used_macs.contains(mac) return "DUPLICATE_MAC" end
+        used_macs[mac] = true
+      end
+
+      var channels = []
+      var chs_in = r.find("channels", [])
+      if type(chs_in) != 'instance' || classname(chs_in) != 'list' return "INVALID_CHANNEL" end
+      for c : chs_in
+        var ch = int(c)
+        if type(c) != "int" || ch < 1 || ch > 4 return "INVALID_CHANNEL" end
+        if used_chs.contains(ch) return "DUPLICATE_CHANNEL" end
+        used_chs[ch] = true
+        channels.push(ch)
+      end
+
+      var target = nil
+      if r.find("target_temp") != nil
+        var value = r["target_temp"]
+        if (type(value) != "int" && type(value) != "real") || !(value >= 5 && value <= 30)
+          return "INVALID_TARGET_TEMP"
+        end
+        target = self._round2(value)
+      end
+
+      var old_room = self.config["rooms"].find(rname)
+      var allow_cooling = old_room != nil ? old_room.find("allow_cooling", true) : true
+      var host_hkv = old_room != nil ? old_room.find("host_hkv", false) : false
+      rooms[rname] = {
+        "mac": mac,
+        "channels": channels,
+        "allow_cooling": bool(r.find("allow_cooling", allow_cooling)),
+        "host_hkv": bool(r.find("host_hkv", host_hkv)),
+        "target_temp": target
+      }
+    end
+
+    return self._commit_config({"ds18b20": ds, "rooms": rooms, "circuits": self.config["circuits"]})
+  end
+
+  def _commit_config(config)
+    if !self._save_config(config) return "SAVE_FAILED" end
+    self.config = config
+    return nil
+  end
+
+  # Clearing the override removes the label without moving the valve.
+  def set_override(ch, pos)
+    var ch_key = str(ch)
+    var existing = self.config["circuits"]
+    var circuits = {}
+    for key : existing.keys()
+      if key != ch_key circuits[key] = existing[key] end
+    end
+    if pos != nil circuits[ch_key] = {"override_pos": self._round2(pos)} end
+    return self._commit_config({"ds18b20": self.config["ds18b20"], "rooms": self.config["rooms"], "circuits": circuits})
   end
 
   def cmd_sensor_status()

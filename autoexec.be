@@ -2,6 +2,7 @@ import global
 import string
 import gateway
 import sensors
+import webui
 
 # ---------------------------------------------------------------------------
 # Phase 0 / Phase 1: Dumb Valve Gateway bootloader
@@ -10,6 +11,7 @@ import sensors
 # ---------------------------------------------------------------------------
 global.gateway = gateway
 global.sensors = sensors
+global.webui = webui(gateway, sensors)
 
 def _log_boot_status()
   var ip = tasmota.wifi('ip')

@@ -1,0 +1,193 @@
+<style>
+#atb{text-align:left}
+#atb fieldset{margin:8px 0;padding:6px;border-radius:.3rem}
+#atb .row{display:flex;flex-wrap:wrap;gap:6px}
+#atb .card{flex:1 1 150px;border:1px solid var(--c_btn);border-radius:.3rem;padding:6px;background:var(--c_frm)}
+#atb .zone{min-height:28px;border:1px dashed var(--c_txt);border-radius:.3rem;padding:3px;margin:3px 0}
+#atb .zone.over{background:var(--c_btnhvr)}
+#atb .chip{display:inline-block;margin:2px;padding:3px 6px;border-radius:1rem;background:var(--c_btn);color:var(--c_btntxt);cursor:grab;font-size:.85em;user-select:none}
+#atb .chip.sel{outline:2px solid var(--c_txtwrn)}
+#atb .chip.ble{background:var(--c_btnsv)}
+#atb .chip.ch{background:var(--c_btnrst)}
+#atb .lbl{font-size:.8em;opacity:.8}
+#atb input{width:auto;padding:3px;margin:2px 0}
+#atb button.s{width:auto;padding:4px 8px;line-height:1.2rem;font-size:.9em}
+#atb .msg{min-height:1.2em;color:var(--c_txtwrn)}
+#atb .ok{color:var(--c_txtscc)}
+</style>
+<div id="atb">
+<p class="lbl">Drag sensors and circuits into the slots (or tap a chip, then tap a slot). Drop onto "Unassigned" to remove. Save writes sensors.json.</p>
+<fieldset><legend><b>Manifold</b></legend>
+<div class="lbl">Flow sensor (Vorlauf)</div><div class="zone" data-t="vl"></div>
+<div class="row" id="atb_circ"></div>
+</fieldset>
+<fieldset><legend><b>Rooms</b></legend>
+<div class="row" id="atb_rooms"></div>
+<p><input id="atb_rn" placeholder="new room name" maxlength="32" aria-label="New room name"> <button class="s" id="atb_add">Add room</button></p>
+</fieldset>
+<fieldset><legend><b>Unassigned</b></legend><div class="zone" data-t="pool" id="atb_pool"></div></fieldset>
+<p class="msg" id="atb_msg"></p>
+<button id="atb_save" class="button bgrn">Save layout</button>
+</div>
+<script>
+(function(){
+const CHS=[1,2,3,4],POLL_MS=5000,URL_DATA='/atb/data';
+let L=null,live=null,valves={},sel=null,dirty=false,saving=false;
+const $=id=>document.getElementById(id);
+
+function h(tag,attrs,...kids){
+  const e=document.createElement(tag);
+  for(const k in attrs||{}){
+    if(attrs[k]==null)continue;
+    if(k.startsWith('on'))e.addEventListener(k.slice(2),attrs[k]);else e.setAttribute(k,attrs[k]);
+  }
+  for(const c of kids)if(c!=null)e.append(c);
+  return e;
+}
+function fmt(v,u){return v==null?'--':(Math.round(v*10)/10)+u}
+function msg(t,ok){const m=$('atb_msg');m.textContent=t;m.className='msg'+(ok?' ok':'')}
+
+function dsTemps(){
+  const t={};if(!live)return t;
+  if(live.vl)t[live.vl.id]=live.vl.temp;
+  for(const k in live.rl)t[live.rl[k].id]=live.rl[k].temp;
+  for(const s of live.unmapped_ds18b20)t[s.id]=s.temp;
+  return t;
+}
+function bleTemps(){
+  const t={};if(!live)return t;
+  for(const n in live.rooms){const r=live.rooms[n];if(r.mac)t[r.mac]=r;}
+  for(const s of live.unmapped_ble)t[s.mac]=s;
+  return t;
+}
+function toLayout(cfg){
+  const rl={},rooms=Object.create(null);
+  for(const k in cfg.ds18b20.rl)rl[k]=cfg.ds18b20.rl[k].id;
+  for(const n in cfg.rooms){const r=cfg.rooms[n];rooms[n]={mac:r.mac||null,channels:(r.channels||[]).slice(),target_temp:r.target_temp==null?null:r.target_temp,allow_cooling:r.allow_cooling!==false,host_hkv:!!r.host_hkv};}
+  return {vl:cfg.ds18b20.vl?cfg.ds18b20.vl.id:null,rl,rooms};
+}
+
+function unassign(kind,id){
+  if(kind==='ds'){if(L.vl===id)L.vl=null;for(const k in L.rl)if(L.rl[k]===id)delete L.rl[k];}
+  for(const n in L.rooms){
+    const r=L.rooms[n];
+    if(kind==='ble'&&r.mac===id)r.mac=null;
+    if(kind==='ch')r.channels=r.channels.filter(c=>c!==+id);
+  }
+}
+function assign(item,target){
+  if(!L||saving)return;
+  const [kind,id]=item.split('|');
+  const [t,...parts]=target.split('|'),arg=parts.join('|');
+  if(!id)return;
+  const ok=(t==='pool')||(t==='vl'&&kind==='ds')||(t==='rl'&&kind==='ds')||(t==='ble'&&kind==='ble')||(t==='chs'&&kind==='ch');
+  if(!ok){msg('This slot does not accept that item');return}
+  unassign(kind,id);
+  if(t==='vl')L.vl=id;
+  else if(t==='rl')L.rl[arg]=id;
+  else if(t==='ble')L.rooms[arg].mac=id;
+  else if(t==='chs')L.rooms[arg].channels.push(+id);
+  sel=null;dirty=true;msg('Unsaved changes');render();
+}
+
+function chip(kind,id,text,title){
+  const key=kind+'|'+id;
+  return h('span',{class:'chip '+kind+(sel===key?' sel':''),draggable:'true',title:title||'',
+    ondragstart:e=>e.dataTransfer.setData('text/plain',key),
+    onclick:e=>{e.stopPropagation();sel=sel===key?null:key;render()}},text);
+}
+function zone(target,...kids){
+  return h('div',{class:'zone','data-t':target},...kids);
+}
+function bindZones(){
+  for(const z of document.querySelectorAll('#atb .zone')){
+    z.ondragover=e=>{e.preventDefault();z.classList.add('over')};
+    z.ondragleave=()=>z.classList.remove('over');
+    z.ondrop=e=>{e.preventDefault();z.classList.remove('over');assign(e.dataTransfer.getData('text/plain'),z.dataset.t)};
+    z.onclick=()=>{if(sel)assign(sel,z.dataset.t)};
+  }
+}
+
+function dsChip(id,ds){return chip('ds',id,id.slice(-4)+' '+fmt(ds[id],'°C'),'DS18B20 '+id)}
+function bleChip(mac,ble){const b=ble[mac]||{};return chip('ble',mac,mac.slice(-6)+' '+fmt(b.temp,'°C')+' '+fmt(b.hum,'%'),'BLE '+mac)}
+function chChip(ch){const v=valves[ch]||{};return chip('ch',ch,'HK '+ch+' '+(v.calibrated?fmt(v.pos,'%'):'n/c'),'Heat circuit '+ch)}
+
+function post(body,okText){
+  saving=true;
+  return fetch(URL_DATA,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(r=>r.json().then(j=>{if(!r.ok)throw new Error(j.error||r.status);return j}))
+    .then(j=>{valves=j.valves;msg(okText,true);return j})
+    .catch(e=>{msg(e.message==='SAVE_FAILED'&&body.action==='override'?'Valve request accepted, but override could not be saved':'Error: '+e.message);throw e})
+    .finally(()=>{saving=false});
+}
+
+function circuitCard(ch,ds){
+  const v=valves[ch]||{},manual=v.override_pos!=null;
+  const slider=h('input',{type:'range',min:0,max:100,step:0.1,'aria-label':'Valve position for circuit '+ch,value:manual?v.override_pos:(v.pos||0)});
+  const out=h('span',{},slider.value+' %');
+  slider.oninput=()=>out.textContent=slider.value+' %';
+  const st=v.calibrated?fmt(v.pos,' %')+(v.moving?' (moving)':'')+(manual?' (manual)':'')+(v.error?' — '+v.error:''):'not calibrated';
+  return h('div',{class:'card'},
+    h('b',{},'Heat circuit '+ch),h('div',{class:'lbl'},'Valve: '+st),
+    h('div',{class:'lbl'},'Return sensor (Rücklauf)'),zone('rl|'+ch,L.rl[ch]?dsChip(L.rl[ch],ds):null),
+    h('div',{class:'lbl'},'Manual valve override'),h('div',{},slider,' ',out),
+    h('button',{class:'s',disabled:v.calibrated&&!v.moving?null:'',onclick:()=>{if(!saving)post({action:'override',ch,pos:+slider.value},'Valve '+ch+' override accepted').then(render).catch(()=>{})}},'Set'),' ',
+    h('button',{class:'s',disabled:manual?null:'',onclick:()=>{if(!saving)post({action:'override_clear',ch},'Valve '+ch+' override cleared').then(render).catch(()=>{})}},'Clear'));
+}
+function roomCard(name,ble){
+  const r=L.rooms[name],lr=ble[r.mac]||{};
+  const tgt=h('input',{type:'number',min:5,max:30,step:0.01,'aria-label':'Target temperature for '+name,value:r.target_temp==null?'':r.target_temp,style:'width:5em'});
+  tgt.disabled=saving;
+  tgt.oninput=()=>{r.target_temp=tgt.value===''?null:+tgt.value;dirty=true;msg('Unsaved changes')};
+  return h('div',{class:'card'},
+    h('b',{},name),' ',h('button',{class:'s',title:'Remove room',onclick:()=>{if(saving)return;delete L.rooms[name];dirty=true;msg('Unsaved changes');render()}},'✕'),
+    h('div',{class:'lbl'},'Room: '+fmt(lr.temp,'°C')+' / '+fmt(lr.hum,'%')+(lr.stale&&r.mac?' (stale)':'')),
+    h('div',{class:'lbl'},'Target °C '),tgt,
+    h('div',{class:'lbl'},'BLE room sensor'),zone('ble|'+name,r.mac?bleChip(r.mac,ble):null),
+    h('div',{class:'lbl'},'Heat circuits'),zone('chs|'+name,...r.channels.map(chChip)));
+}
+
+function render(){
+  if(!L)return;
+  const ds=dsTemps(),ble=bleTemps();
+  const vl=document.querySelector('#atb .zone[data-t="vl"]');vl.replaceChildren();if(L.vl)vl.append(dsChip(L.vl,ds));
+  $('atb_circ').replaceChildren(...CHS.map(c=>circuitCard(c,ds)));
+  $('atb_rooms').replaceChildren(...Object.keys(L.rooms).sort().map(n=>roomCard(n,ble)));
+  const usedDs=new Set([L.vl,...Object.values(L.rl)]),usedBle=new Set(),usedCh=new Set();
+  for(const n in L.rooms){const r=L.rooms[n];if(r.mac)usedBle.add(r.mac);r.channels.forEach(c=>usedCh.add(c));}
+  const pool=$('atb_pool');pool.replaceChildren(
+    ...Object.keys(ds).filter(id=>!usedDs.has(id)).map(id=>dsChip(id,ds)),
+    ...Object.keys(ble).filter(m=>!usedBle.has(m)).map(m=>bleChip(m,ble)),
+    ...CHS.filter(c=>!usedCh.has(c)).map(chChip));
+  bindZones();
+}
+
+function load(){
+  if(saving)return;
+  fetch(URL_DATA).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(j=>{
+    if(saving)return;
+    live=j.live;valves=j.valves;
+    if(!dirty)L=toLayout(j.config);
+    const f=document.activeElement;
+    if(!(f&&f.tagName==='INPUT'&&$('atb').contains(f))&&!sel&&!document.querySelector('#atb .zone.over'))render();
+  }).catch(e=>msg('Load failed: '+e.message));
+}
+
+$('atb_add').onclick=()=>{
+  if(!L||saving)return;
+  const n=$('atb_rn').value.trim();
+  if(!n||L.rooms[n]){msg('Enter a new, unique room name');return}
+  L.rooms[n]={mac:null,channels:[],target_temp:21,allow_cooling:true,host_hkv:false};
+  $('atb_rn').value='';dirty=true;msg('Unsaved changes');render();
+};
+$('atb_save').onclick=()=>{
+  if(!L||saving)return;
+  if([...$('atb_rooms').querySelectorAll('input')].some(i=>!i.reportValidity()))return;
+  const targets=$('atb_rooms').querySelectorAll('input');
+  for(const input of targets)input.disabled=true;
+  post({action:'layout',layout:L},'Layout saved').then(j=>{dirty=false;L=toLayout(j.config);render()}).catch(()=>{}).finally(()=>{for(const input of targets)input.disabled=false});
+};
+
+load();setInterval(load,POLL_MS);
+})();
+</script>
