@@ -3,14 +3,20 @@ import string
 import math
 
 class SensorManager
+  static var BLE_ALIAS_MAX = 32
+  static var DS18_ALIAS_MAX = 16
+
   var config_path, config, max_age_s
   var _ble_last_seen, _ble_cache
+  var _applied_ble_aliases, _applied_ds_aliases
 
   def init(config_path)
     self.config_path = (config_path != nil && config_path != "") ? str(config_path) : "sensors.json"
     self.max_age_s = 1200  # 20 min max-age check (cooling dew-point safety)
     self._ble_last_seen = {}
     self._ble_cache = {}
+    self._applied_ble_aliases = {}
+    self._applied_ds_aliases = {}
     self.config = self._default_config()
     self._load_config()
 
@@ -33,6 +39,12 @@ class SensorManager
       tasmota.set_timer(3000, / -> self._apply_mi32_period())
     except ..
     end
+
+    # Tasmota keeps BLE and DS18x20 aliases in RAM only; reapply them on every boot.
+    try
+      tasmota.set_timer(5000, / -> self.apply_aliases())
+    except ..
+    end
   end
 
   def _apply_mi32_period()
@@ -40,6 +52,99 @@ class SensorManager
       tasmota.cmd("MI32Period 60")
     except ..
     end
+  end
+
+  # Alias names are used as Tasmota JSON keys and MQTT fragments, so keep them
+  # free of command separators and truncate to the driver's buffer size.
+  def _alias_name(name, max_len)
+    var s = str(name)
+    for bad : [" ", ",", "=", ";", "\"", "\\", "\n", "\r"]
+      s = string.replace(s, bad, "_")
+    end
+    if size(s) > max_len
+      s = s[0..max_len-1]
+    end
+    return s
+  end
+
+  def _room_of_channel(ch)
+    for room : self.config["rooms"].keys()
+      if self.config["rooms"][room].find("channels", []).find(ch) != nil
+        return room
+      end
+    end
+    return nil
+  end
+
+  def _apply_ble_aliases()
+    var wanted = {}
+    for room : self.config["rooms"].keys()
+      var mac = self.config["rooms"][room].find("mac")
+      if mac == nil || mac == "" continue end
+      wanted[mac] = self._alias_name(room, self.BLE_ALIAS_MAX)
+    end
+
+    # Drop aliases this app applied earlier for sensors no longer assigned to a room.
+    for mac : self._applied_ble_aliases.keys()
+      if !wanted.contains(mac)
+        tasmota.cmd("BLEAlias " + mac, true)
+      end
+    end
+    for mac : wanted.keys()
+      tasmota.cmd("BLEAlias " + mac + "=" + wanted[mac], true)
+    end
+    self._applied_ble_aliases = wanted
+  end
+
+  # DS18Alias needs the full 16 hex character ROM id. The sensor JSON only has
+  # the 12 character serial, so take the full id from the alias listing itself,
+  # matching it by the sensor name reported in read_sensors().
+  def _apply_ds18_aliases()
+    var listing = tasmota.cmd("DS18Alias", true)
+    if !self._is_map(listing) || listing.contains("Command")
+      log("SENS: DS18Alias unavailable; build firmware with DS18x20_USE_ID_ALIAS", 2)
+      return
+    end
+
+    var cfg = self.config["ds18b20"]
+    var wanted = {}
+    if cfg["vl"] != nil && cfg["vl"].contains("id")
+      wanted[cfg["vl"]["id"]] = "Vorlauf"
+    end
+    for ch : cfg["rl"].keys()
+      var entry = cfg["rl"][ch]
+      if entry == nil || !entry.contains("id") continue end
+      var room = self._room_of_channel(int(ch))
+      var name = room != nil ? string.format("RL%s_%s", ch, room) : "RL" + str(ch)
+      wanted[entry["id"]] = self._alias_name(name, self.DS18_ALIAS_MAX)
+    end
+
+    var raw_ds = self.read_raw()["ds18b20"]
+    var resolved = {}
+    for sid : wanted.keys()
+      if !raw_ds.contains(sid) continue end
+      var item = listing.find(raw_ds[sid]["key"])
+      if self._is_map(item) && item.find("Id") != nil
+        resolved[sid] = item["Id"]
+      end
+    end
+
+    # Drop aliases this app applied earlier for sensors no longer mapped.
+    for sid : self._applied_ds_aliases.keys()
+      if !wanted.contains(sid)
+        tasmota.cmd(string.format("DS18Alias %s,0", self._applied_ds_aliases[sid]), true)
+        self._applied_ds_aliases.remove(sid)
+      end
+    end
+    for sid : resolved.keys()
+      tasmota.cmd(string.format("DS18Alias %s,%s", resolved[sid], wanted[sid]), true)
+      self._applied_ds_aliases[sid] = resolved[sid]
+    end
+  end
+
+  def apply_aliases()
+    self._apply_ble_aliases()
+    self._apply_ds18_aliases()
   end
 
   def _default_config()
@@ -452,6 +557,7 @@ class SensorManager
       tasmota.resp_cmnd(json.dump({"error": "SAVE_FAILED"}))
       return
     end
+    self.apply_aliases()
     tasmota.resp_cmnd(json.dump({"SensorMap": {"status": "OK", "config": self.config}}))
   end
 
@@ -737,7 +843,9 @@ class SensorManager
       }
     end
 
-    return self._commit_config({"ds18b20": ds, "rooms": rooms, "circuits": self.config["circuits"]})
+    var err = self._commit_config({"ds18b20": ds, "rooms": rooms, "circuits": self.config["circuits"]})
+    if err == nil self.apply_aliases() end
+    return err
   end
 
   def _commit_config(config)

@@ -47,6 +47,8 @@ check("SensorMap command registered",          global.tasmota._cmds.contains('Se
 check("SensorWaterbath command registered",    global.tasmota._cmds.contains('SensorWaterbath'))
 check("SensorStatus command registered",       global.tasmota._cmds.contains('SensorStatus'))
 check("BLE rule Time registered",              global.tasmota._rules.contains('Time'))
+check("Alias name sanitized",                  sm._alias_name("Bad Room, x", 32) == "Bad_Room__x")
+check("Alias name truncated",                  sm._alias_name("abcdefghijklmnopq", 16) == "abcdefghijklmnop")
 
 # ---------------------------------------------------------------------------
 # 2. SensorScan (DS18B20 + MI32 BLE via both TELE rule and read_sensors)
@@ -215,7 +217,21 @@ check("Deleted RL ch 2 removed",               !sm.config['ds18b20']['rl'].conta
 import autoexec
 global.tasmota.run_timers()
 check("global.sensors populated by autoexec.be", global.sensors != nil)
-check("MI32Period 60 applied via boot timer",   size(global.tasmota._cmd_log) > 0 && global.tasmota._cmd_log[size(global.tasmota._cmd_log) - 1] == "MI32Period 60")
+check("MI32Period 60 applied via boot timer",   global.tasmota._cmd_log.find("MI32Period 60") != nil)
+check("BLEAlias set for room sensor",          global.tasmota._cmd_log.find("BLEAlias A4C138123456=wohnzimmer") != nil)
+check("DS18Alias set for flow sensor",         global.tasmota._cmd_log.find("DS18Alias FFFF3C01F096123428,Vorlauf") != nil)
+check("DS18Alias set for return sensor",       global.tasmota._cmd_log.find("DS18Alias FFFF3C01F096567828,RL1_wohnzimmer") != nil)
+
+# Unassigning sensors must remove aliases previously applied by this app
+global.tasmota._cmds['SensorMap']('SensorMap', 1, '{"delete_room":"wohnzimmer"}')
+global.tasmota._cmds['SensorMap']('SensorMap', 1, '{"delete_ch":1}')
+var removed_ble = false, removed_ds = false
+for c : global.tasmota._cmd_log
+  if c == "BLEAlias A4C138123456" removed_ble = true end
+  if c == "DS18Alias FFFF3C01F096567828,0" removed_ds = true end
+end
+check("stale BLEAlias removed",                removed_ble)
+check("stale DS18Alias removed",               removed_ds)
 
 # Cleanup temp config file
 try os.remove(test_cfg_path) except .. end

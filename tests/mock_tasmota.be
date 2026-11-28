@@ -2,6 +2,7 @@
 # Import this file FIRST before loading gateway.be or autoexec.be.
 
 import string
+import json
 import global
 
 class MockWire
@@ -79,8 +80,23 @@ class MockTasmota
         self.web_buf += str(msg)
     end
 
-    def cmd(command_str)
-        self._cmd_log.push(str(command_str))
+    def cmd(command_str, mute)
+        var cmd = str(command_str)
+        self._cmd_log.push(cmd)
+        if cmd == "DS18Alias"
+            # Emulate the alias listing: current sensor name -> full 16 char ROM id
+            var out = {}
+            var data = json.load(self._sensors_json)
+            if type(data) == 'instance' && classname(data) == 'map'
+                for k : data.keys()
+                    var v = data[k]
+                    if type(v) == 'instance' && classname(v) == 'map' && v.contains("Id")
+                        out[k] = {"Id": "FFFF" + string.toupper(str(v["Id"])) + "28"}
+                    end
+                end
+            end
+            return out
+        end
         return {}
     end
 
