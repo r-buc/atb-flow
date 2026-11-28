@@ -22,13 +22,6 @@
 - Verify web hooks, native APIs, and request authentication against the target firmware version. Use `web_sensor` for cheap main-page status and a privileged route for configuration or manual controls.
 - Store room targets separately from live actuator commands. Until a controller exists, saving a target must not move a valve. Document whether manual settings are reapplied after a restart.
 
-## CI / Test Validation
-
-- Unless the user explicitly says otherwise, create a pull request when the task is complete.
-- Pull request CI workflows are triggered automatically. Always wait for all test runs to complete before considering work finished.
-- If any CI job fails, investigate the failure logs, fix the issue, and iterate until all jobs pass.
-- Do not finalize work until all CI checks are green.
-
 ## Continuous Improvement
 
 - Always update this `AGENTS.md` file when user feedback contains instructions or lessons that apply beyond the scope of a single PR.
