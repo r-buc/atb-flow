@@ -1,8 +1,10 @@
 <style>
-#atb{text-align:left}
+/* Tasmota's page wrapper is shrink-to-fit (inline-block), so a definite width keeps
+   card sizes independent of the changing valve/room text. */
+#atb{text-align:left;width:calc(100vw - 3rem)}
 #atb fieldset{margin:8px 0;padding:6px;border-radius:.3rem}
 #atb .row{display:flex;flex-wrap:wrap;gap:6px}
-#atb .card{flex:1 1 150px;border:1px solid var(--c_btn);border-radius:.3rem;padding:6px;background:var(--c_frm)}
+#atb .card{flex:1 1 150px;min-width:0;border:1px solid var(--c_btn);border-radius:.3rem;padding:6px;background:var(--c_frm)}
 #atb .zone{min-height:28px;border:1px dashed var(--c_txt);border-radius:.3rem;padding:3px;margin:3px 0}
 #atb .zone.over{background:var(--c_btnhvr)}
 #atb .chip{display:inline-block;margin:2px;padding:3px 6px;border-radius:1rem;background:var(--c_btn);color:var(--c_btntxt);cursor:grab;font-size:.85em;user-select:none}
@@ -10,6 +12,7 @@
 #atb .chip.ble{background:var(--c_btnsv)}
 #atb .chip.ch{background:var(--c_btnrst)}
 #atb .lbl{font-size:.8em;opacity:.8}
+#atb .val{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #atb input{width:auto;padding:3px;margin:2px 0}
 #atb button.s{width:auto;padding:4px 8px;line-height:1.2rem;font-size:.9em}
 #atb .msg{min-height:1.2em;color:var(--c_txtwrn)}
@@ -45,6 +48,7 @@ function h(tag,attrs,...kids){
   return e;
 }
 function fmt(v,u){return v==null?'--':(Math.round(v*10)/10)+u}
+function pct(v){return v==null?'--':Math.round(v)+'%'}
 function msg(t,ok){const m=$('atb_msg');m.textContent=t;m.className='msg'+(ok?' ok':'')}
 
 function dsTemps(){
@@ -110,7 +114,7 @@ function bindZones(){
 
 function dsChip(id,ds){return chip('ds',id,id.slice(-4)+' '+fmt(ds[id],'°C'),'DS18B20 '+id)}
 function bleChip(mac,ble){const b=ble[mac]||{};return chip('ble',mac,mac.slice(-6)+' '+fmt(b.temp,'°C')+' '+fmt(b.hum,'%'),'BLE '+mac)}
-function chChip(ch){const v=valves[ch]||{};return chip('ch',ch,'HK '+ch+' '+(v.calibrated?fmt(v.pos,'%'):'n/c'),'Heat circuit '+ch)}
+function chChip(ch){const v=valves[ch]||{};return chip('ch',ch,'HK '+ch+' '+(v.calibrated?pct(v.pos):'n/c'),'Heat circuit '+ch)}
 
 function post(body,okText){
   saving=true;
@@ -123,12 +127,12 @@ function post(body,okText){
 
 function circuitCard(ch,ds){
   const v=valves[ch]||{},manual=v.override_pos!=null;
-  const slider=h('input',{type:'range',min:0,max:100,step:0.1,'aria-label':'Valve position for circuit '+ch,value:manual?v.override_pos:(v.pos||0)});
+  const slider=h('input',{type:'range',min:0,max:100,step:1,'aria-label':'Valve position for circuit '+ch,value:Math.round(manual?v.override_pos:(v.pos||0))});
   const out=h('span',{},slider.value+' %');
   slider.oninput=()=>out.textContent=slider.value+' %';
-  const st=v.calibrated?fmt(v.pos,' %')+(v.moving?' (moving)':'')+(manual?' (manual)':'')+(v.error?' — '+v.error:''):'not calibrated';
+  const st=v.calibrated?Math.round(v.pos)+' %'+(v.moving?' (moving)':'')+(manual?' (manual)':'')+(v.error?' — '+v.error:''):'not calibrated';
   return h('div',{class:'card'},
-    h('b',{},'Heat circuit '+ch),h('div',{class:'lbl'},'Valve: '+st),
+    h('b',{},'Heat circuit '+ch),h('div',{class:'lbl val',title:'Valve: '+st},'Valve: '+st),
     h('div',{class:'lbl'},'Return sensor (Rücklauf)'),zone('rl|'+ch,L.rl[ch]?dsChip(L.rl[ch],ds):null),
     h('div',{class:'lbl'},'Manual valve override'),h('div',{},slider,' ',out),
     h('button',{class:'s',disabled:v.calibrated&&!v.moving?null:'',onclick:()=>{if(!saving)post({action:'override',ch,pos:+slider.value},'Valve '+ch+' override accepted').then(render).catch(()=>{})}},'Set'),' ',
@@ -136,12 +140,13 @@ function circuitCard(ch,ds){
 }
 function roomCard(name,ble){
   const r=L.rooms[name],lr=ble[r.mac]||{};
+  const roomText='Room: '+fmt(lr.temp,'°C')+' / '+fmt(lr.hum,'%')+(lr.stale&&r.mac?' (stale)':'');
   const tgt=h('input',{type:'number',min:5,max:30,step:0.01,'aria-label':'Target temperature for '+name,value:r.target_temp==null?'':r.target_temp,style:'width:5em'});
   tgt.disabled=saving;
   tgt.oninput=()=>{r.target_temp=tgt.value===''?null:+tgt.value;dirty=true;msg('Unsaved changes')};
   return h('div',{class:'card'},
     h('b',{},name),' ',h('button',{class:'s',title:'Remove room',onclick:()=>{if(saving)return;delete L.rooms[name];dirty=true;msg('Unsaved changes');render()}},'✕'),
-    h('div',{class:'lbl'},'Room: '+fmt(lr.temp,'°C')+' / '+fmt(lr.hum,'%')+(lr.stale&&r.mac?' (stale)':'')),
+    h('div',{class:'lbl val',title:roomText},roomText),
     h('div',{class:'lbl'},'Target °C '),tgt,
     h('div',{class:'lbl'},'BLE room sensor'),zone('ble|'+name,r.mac?bleChip(r.mac,ble):null),
     h('div',{class:'lbl'},'Heat circuits'),zone('chs|'+name,...r.channels.map(chChip)));

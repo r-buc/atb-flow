@@ -79,13 +79,13 @@ Nach `./deploy.sh` zeigt die Tasmota-Startseite die zuletzt bestätigte, geschä
 
 Beim Speichern des Layouts und bei jedem Boot setzt `sensors.be` die Tasmota-Aliase passend zur Zuordnung: `BLEAlias <MAC>=<Raum>` für BLE-Raumsensoren sowie `DS18Alias` mit `Vorlauf` für den Vorlauffühler und `RL<Heizkreis>_<Raum>` für die Rücklauffühler. Da Tasmota beide Alias-Tabellen nur im RAM hält, werden sie nach jedem Neustart erneut gesetzt; nicht mehr zugeordnete Aliase werden entfernt. `DS18Alias` ist nur in einer Firmware mit `DS18x20_USE_ID_ALIAS` verfügbar (siehe [Firmware](#-firmware)) – ohne diese Unterstützung wird beim Boot ein Log-Hinweis geschrieben und nur `BLEAlias` gesetzt.
 
-**Set** fährt ein kalibriertes Ventil manuell auf den gewählten Öffnungsgrad und speichert den Sollwert unter `circuits` in `sensors.json`. **Clear** löscht die manuelle Vorgabe, ohne das Ventil zu bewegen. Beim Neustart wird kein Stellbefehl wiederholt. Bei Handbetrieb den erforderlichen Mindestvolumenstrom der Wärmepumpe beachten.
+**Set** fährt ein kalibriertes Ventil manuell auf den gewählten Öffnungsgrad (ganzzahlig, `0–100 %`) und speichert den Sollwert unter `circuits` in `sensors.json`. **Clear** löscht die manuelle Vorgabe, ohne das Ventil zu bewegen. Beim Neustart wird kein Stellbefehl wiederholt. Bei Handbetrieb den erforderlichen Mindestvolumenstrom der Wärmepumpe beachten.
 
 ## 🔧 CLI-Tools (`tools/`) & On-Device-Commands
 
 * **On-Device Tasmota-Commands (`gateway.be` + `valve_cal.be` + `sensors.be`)**:
   * `ValveCal <ch>` – Vollautomatische, schwellwertfreie Kalibrierung direkt auf dem ESP32-S3 (Homing, Schließ-/Öffnungshub mit `O(N)`-Kniepunkt-Erkennung, Persistenz in `valve_profile.json`).
-  * `ValvePos {"ch":1,"pos":50}` – Stetige Ventilpositionierung nach **Öffnungsgrad** (`0 %` = vollständig geschlossen, `100 %` = vollständig geöffnet am Touch-Point) inkl. Endlagen-Drift-Eliminierung.
+  * `ValvePos {"ch":1,"pos":50}` – Stetige Ventilpositionierung nach **Öffnungsgrad** (`pos` ganzzahlig `0–100`; `0 %` = vollständig geschlossen, `100 %` = vollständig geöffnet am Touch-Point) inkl. Endlagen-Drift-Eliminierung.
   * `ValveStatus [ch]` – Aktueller Status und gespeicherte Kanalprofile.
   * `SensorScan` – Listet alle erkannten 1-Wire-`DS18B20` (inkl. 12-stelliger `Id`) und passiven BLE-Raumsensoren (`MI32`, inkl. `MAC`, Temp, rH%, RSSI) inkl. aktueller Zuordnung auf.
   * `SensorMap <json>` – Persistentes Mapping in `sensors.json` für Vorlauf (`{"vl":"<ID>"}`), Rücklauf (`{"ch":1,"id":"<ID>"}`) und BLE-Raumsensoren (`{"room":"wohnzimmer","mac":"A4:C1:38:...","channels":[1,2],"allow_cooling":true,"host_hkv":false}`).

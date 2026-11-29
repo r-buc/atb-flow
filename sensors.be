@@ -862,7 +862,7 @@ class SensorManager
     for key : existing.keys()
       if key != ch_key circuits[key] = existing[key] end
     end
-    if pos != nil circuits[ch_key] = {"override_pos": self._round2(pos)} end
+    if pos != nil circuits[ch_key] = {"override_pos": int(pos)} end
     return self._commit_config({"ds18b20": self.config["ds18b20"], "rooms": self.config["rooms"], "circuits": circuits})
   end
 

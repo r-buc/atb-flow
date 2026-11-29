@@ -37,10 +37,16 @@ class AtbWebUI
     return nil
   end
 
+  # Valve positions are whole percent, both in the API and on the main page.
+  def _pos_int(v)
+    if v == nil return nil end
+    return int(real(v) + 0.5)
+  end
+
   def _valve_label(ch)
     var prof = self.gw.profiles.find(str(ch))
     if prof == nil return "not calibrated" end
-    var label = string.format("%.1f %%", real(prof["current_pos_pct"]))
+    var label = string.format("%d %%", self._pos_int(prof["current_pos_pct"]))
     if self.gw.cal_state["ch"] == ch
       if self.gw.drive_busy() label += " (moving)" end
       if self.gw.cal_state["error"] != nil label += " (last move failed or stopped)" end
@@ -88,10 +94,10 @@ class AtbWebUI
       var ovr = self.sens.config["circuits"].find(str(ch))
       out[str(ch)] = {
         "calibrated": prof != nil,
-        "pos": prof != nil ? prof["current_pos_pct"] : nil,
+        "pos": prof != nil ? self._pos_int(prof["current_pos_pct"]) : nil,
         "moving": self.gw.drive_busy() && self.gw.cal_state["ch"] == ch,
         "error": self.gw.cal_state["ch"] == ch ? self.gw.cal_state["error"] : nil,
-        "override_pos": ovr != nil ? ovr["override_pos"] : nil
+        "override_pos": ovr != nil ? self._pos_int(ovr["override_pos"]) : nil
       }
     end
     return out
@@ -124,10 +130,10 @@ class AtbWebUI
     if action == "override_clear" return self.sens.set_override(ch, nil) end
     if action == "override"
       var pos = req.find("pos")
-      if (type(pos) != "int" && type(pos) != "real") || !(pos >= 0 && pos <= 100)
+      if type(pos) != "int" || !(pos >= 0 && pos <= 100)
         return "INVALID_POSITION"
       end
-      var res = self.gw.move_valve(ch, real(pos))
+      var res = self.gw.move_valve(ch, pos)
       if res.contains("error") return res["error"] end
       return self.sens.set_override(ch, pos)
     end

@@ -104,6 +104,7 @@ check("config unchanged after rejects", json.dump(sm.config) == before)
 # ---------------------------------------------------------------------------
 print("\n[4] Manual valve override")
 check("invalid position rejected", post({"action": "override", "ch": 1, "pos": -5})['code'] == 400)
+check("fractional position rejected", json.load(post({"action": "override", "ch": 1, "pos": 15.3})['body'])['error'] == "INVALID_POSITION")
 var old_path = sm.config_path
 sm.config_path = "/dev/null/atb-sensors.json"
 check("write error returned to editor", post({"action": "layout", "layout": {}})['code'] == 500)
@@ -129,7 +130,7 @@ gw.cal_state["error"] = nil
 print("\n[5] Main page valve positions & data API")
 global.tasmota.web_buf = ""
 ui.web_sensor()
-check("main page shows valve 1 with room", string.find(global.tasmota.web_buf, "{s}Valve 1 Bad{m}70.0 %{e}") >= 0)
+check("main page shows valve 1 with room", string.find(global.tasmota.web_buf, "{s}Valve 1 Bad{m}70 %{e}") >= 0)
 check("main page shows uncalibrated valve 2", string.find(global.tasmota.web_buf, "Valve 2 Flur{m}not calibrated") >= 0)
 check("main page hides unused valve 3", string.find(global.tasmota.web_buf, "Valve 3") < 0)
 var d = json.load(webserver.dispatch(webserver.HTTP_GET, "/atb/data")['body'])
