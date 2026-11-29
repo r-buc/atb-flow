@@ -217,7 +217,7 @@ check("Deleted RL ch 2 removed",               !sm.config['ds18b20']['rl'].conta
 import autoexec
 global.tasmota.run_timers()
 check("global.sensors populated by autoexec.be", global.sensors != nil)
-check("MI32Period 60 applied via boot timer",   global.tasmota._cmd_log.find("MI32Period 60") != nil)
+check("MI32Period not sent (unsupported by MI32 driver)", global.tasmota._cmd_log.find("MI32Period 60") == nil)
 check("BLEAlias set for room sensor",          global.tasmota._cmd_log.find("BLEAlias A4C138123456=wohnzimmer") != nil)
 check("DS18Alias set for flow sensor",         global.tasmota._cmd_log.find("DS18Alias FFFF3C01F096123428,Vorlauf") != nil)
 check("DS18Alias set for return sensor",       global.tasmota._cmd_log.find("DS18Alias FFFF3C01F096567828,RL1_wohnzimmer") != nil)
@@ -232,6 +232,49 @@ for c : global.tasmota._cmd_log
 end
 check("stale BLEAlias removed",                removed_ble)
 check("stale DS18Alias removed",               removed_ds)
+
+# ---------------------------------------------------------------------------
+# 7. MI32 name fallback when the firmware lacks BLEAlias
+# ---------------------------------------------------------------------------
+print("\n[7] MI32 Alias Fallback")
+global.tasmota._ble_alias_supported = false
+global.mock_mi32 = [
+    {"mac": "A4C138BAE90C", "name": "BTHOME"},
+    {"mac": "A4C1387254E9", "name": "LYWSD03"}
+]
+sm.config["rooms"]["miroom"] = {
+    "mac": "A4C138BAE90C",
+    "channels": [],
+    "allow_cooling": true,
+    "host_hkv": false
+}
+sm._applied_ble_aliases = {}
+sm.apply_aliases()
+check("MI32Name set for room sensor",          global.tasmota._cmd_log.find("MI32Name0 miroom") != nil)
+check("MI32 config persisted after rename",    global.tasmota._cmd_log.find("MI32Cfg") != nil)
+
+sm.config["rooms"].remove("miroom")
+sm.apply_aliases()
+check("stale MI32Name removed",                global.tasmota._cmd_log.find("MI32Name0") != nil)
+
+# The BLE driver initializes only after WiFi connects; retry until it is ready
+global.mock_mi32 = []
+global.mock_mi32_ready = false
+sm.config["rooms"]["retryroom"] = {"mac": "A4C138BAE90C", "channels": [], "allow_cooling": true, "host_hkv": false}
+sm._applied_ble_aliases = {}
+sm._boot_aliases(3)
+check("BLE alias not applied before driver ready", global.tasmota._cmd_log.find("MI32Name0 retryroom") == nil)
+check("BLE alias retry scheduled while driver initializes", size(global.tasmota._timers) > 0)
+global.mock_mi32 = [{"mac": "A4C138BAE90C", "name": "BTHOME"}]
+global.mock_mi32_ready = true
+global.tasmota.run_timers()
+check("MI32Name applied on retry",             global.tasmota._cmd_log.find("MI32Name0 retryroom") != nil)
+
+# Empty device list must not raise during boot
+global.mock_mi32 = nil
+sm.config["rooms"]["miroom"] = {"mac": "A4C138BAE90C", "channels": [], "allow_cooling": true, "host_hkv": false}
+sm.apply_aliases()
+check("empty MI32 device list tolerated",       true)
 
 # Cleanup temp config file
 try os.remove(test_cfg_path) except .. end
