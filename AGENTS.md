@@ -8,6 +8,7 @@
 ## Tasmota Source of Truth
 
 - The Tasmota source code at [r-buc/Tasmota](https://github.com/r-buc/Tasmota) is the authoritative reference for all Tasmota APIs and internals.
+- The device runs the custom target `tasmota32s3-qio_opi-bluetooth` (board `esp32s3-qio_opi`, OPI PSRAM) from `platformio_tasmota_cenv.ini`; the stock S3 `-bluetooth` build uses `esp32s3-qio_qspi`, which leaves the N16R8's OPI PSRAM unused, and lacks `DS18Alias`. Add missing Tasmota features (`-D...`) to that custom target, not to the standard envs. Images are built by the `Build_firmware_master` GitHub Action on push (`master`/`qemu-squash`); do not build firmware locally.
 - Always verify Tasmota Berry API behavior (e.g., `tasmota.wifi()`, `tasmota.eth()`, `tasmota.rtc()`) against the actual Tasmota source code rather than relying on assumptions or external documentation alone.
 
 ## Tasmota Berry & Environment Quirk Awareness

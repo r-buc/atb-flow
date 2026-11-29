@@ -51,13 +51,33 @@ Die Hardwarekosten bei 4 HKV und 12 Heizkreisen liegen bei unter 400 €.
 
 ---
 
+## 🧩 Firmware
+
+Der Controller braucht einen **eigenen Tasmota-Build**, nicht das offizielle `tasmota32-bluetooth`-Release:
+
+| | offizieller `-bluetooth`-Build (S3) | `tasmota32s3-qio_opi-bluetooth` (ATB-Flow) |
+|---|---|---|
+| Board | `esp32s3-qio_qspi` | `esp32s3-qio_opi` |
+| PSRAM (8 MB) | QSPI-Konfiguration – der **OPI-PSRAM** des `N16R8` bleibt ungenutzt | OPI-PSRAM aktiv (`BOARD_HAS_PSRAM`) |
+| `DS18Alias` | nicht enthalten | `-DDS18x20_USE_ID_ALIAS` |
+| MI32-Sensor-GUI | – | `-DUSE_MI_EXT_GUI` |
+| Berry ULP | – | `-DUSE_BERRY_ULP` |
+
+Ziel-Definition: [`platformio_tasmota_cenv.ini`](https://github.com/r-buc/Tasmota/blob/master/platformio_tasmota_cenv.ini) im Fork `r-buc/Tasmota`. **Fehlende Tasmota-Features gehören in dieses Target**, nicht in die Standard-Envs.
+
+Das Image wird **nicht lokal** gebaut: Ein Push auf `master` (oder `qemu-squash`) im Tasmota-Fork startet `Build_firmware_master`, das u. a. `tasmota32s3-qio_opi-bluetooth` kompiliert und als gleichnamiges Workflow-Artefakt bereitstellt. Dieses `firmware.bin` wird über die Tasmota-Weboberfläche (**Firmware Upgrade**) geflasht.
+
+Die Berry-Skripte selbst werden anschließend mit `./deploy.sh` hochgeladen; sie sind nicht Teil des Firmware-Images.
+
+---
+
 ## Tasmota-Weboberfläche
 
 Nach `./deploy.sh` zeigt die Tasmota-Startseite die zuletzt bestätigte, geschätzte Ventilöffnung pro kalibriertem Kanal (`0 %` geschlossen, `100 %` offen). Das ist keine direkte Positionsmessung.
 
 Über **ATB-Flow Circuits & Rooms** auf der Startseite gelangt man im Admin-Webmodus zum Editor. Vorlauf- und Rücklauffühler, BLE-Sensoren und Heizkreise lassen sich per Drag-and-drop oder durch Antippen und anschließende Auswahl eines Felds zuordnen. **Save layout** speichert die Zuordnung und optionalen Raum-Solltemperaturen (5–30 °C) in `sensors.json`. Die Solltemperaturen lösen noch keine automatische Regelung aus.
 
-Beim Speichern des Layouts und bei jedem Boot setzt `sensors.be` die Tasmota-Aliase passend zur Zuordnung: `BLEAlias <MAC>=<Raum>` für BLE-Raumsensoren sowie `DS18Alias` mit `Vorlauf` für den Vorlauffühler und `RL<Heizkreis>_<Raum>` für die Rücklauffühler. Da Tasmota beide Alias-Tabellen nur im RAM hält, werden sie nach jedem Neustart erneut gesetzt; nicht mehr zugeordnete Aliase werden entfernt. `DS18Alias` ist nur in einer Firmware mit `DS18x20_USE_ID_ALIAS` verfügbar (im `release-bluetooth`-Build nicht enthalten) – ohne diese Unterstützung wird beim Boot ein Log-Hinweis geschrieben und nur `BLEAlias` gesetzt.
+Beim Speichern des Layouts und bei jedem Boot setzt `sensors.be` die Tasmota-Aliase passend zur Zuordnung: `BLEAlias <MAC>=<Raum>` für BLE-Raumsensoren sowie `DS18Alias` mit `Vorlauf` für den Vorlauffühler und `RL<Heizkreis>_<Raum>` für die Rücklauffühler. Da Tasmota beide Alias-Tabellen nur im RAM hält, werden sie nach jedem Neustart erneut gesetzt; nicht mehr zugeordnete Aliase werden entfernt. `DS18Alias` ist nur in einer Firmware mit `DS18x20_USE_ID_ALIAS` verfügbar (siehe [Firmware](#-firmware)) – ohne diese Unterstützung wird beim Boot ein Log-Hinweis geschrieben und nur `BLEAlias` gesetzt.
 
 **Set** fährt ein kalibriertes Ventil manuell auf den gewählten Öffnungsgrad und speichert den Sollwert unter `circuits` in `sensors.json`. **Clear** löscht die manuelle Vorgabe, ohne das Ventil zu bewegen. Beim Neustart wird kein Stellbefehl wiederholt. Bei Handbetrieb den erforderlichen Mindestvolumenstrom der Wärmepumpe beachten.
 
