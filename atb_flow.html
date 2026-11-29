@@ -89,6 +89,17 @@
     font-size: .9em
   }
 
+  #atb .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 4px
+  }
+
+  #atb .slider-row input {
+    flex: 1;
+    min-width: 0
+  }
+
   #atb .msg {
     min-height: 1.2em;
     color: var(--c_txtwrn)
@@ -135,6 +146,7 @@
     const CHANNELS = [1, 2, 3, 4];
     const POLL_MS = 5000;
     const DATA_URL = '/atb/data';
+    const VALVE_STEP = 1; // percent per slider nudge
 
     let layout = null;   // editable layout, null until the first GET
     let live = null;     // latest sensor snapshot from the server
@@ -376,14 +388,27 @@
       const manual = valve.override_pos != null;
 
       const slider = h('input', {
-        type: 'range', min: 0, max: 100, step: 1,
+        type: 'range', min: 0, max: 100, step: VALVE_STEP,
         'aria-label': 'Valve position for circuit ' + channel,
         value: Math.round(manual ? valve.override_pos : (valve.pos || 0))
       });
       const output = h('span', {}, slider.value + ' %');
-      slider.oninput = () => {
+
+      function setSliderValue(value) {
+        slider.value = Math.min(100, Math.max(0, value));
         output.textContent = slider.value + ' %';
-      };
+      }
+
+      function stepButton(delta, label, title) {
+        return h('button', {
+          class: 's',
+          title: title,
+          'aria-label': title,
+          onclick: () => setSliderValue(+slider.value + delta)
+        }, label);
+      }
+
+      slider.oninput = () => setSliderValue(+slider.value);
 
       function sendOverride() {
         if (saving) return;
@@ -408,7 +433,11 @@
         h('div', { class: 'lbl' }, 'Return sensor (Rücklauf)'),
         dropZone('rl|' + channel, layout.rl[channel] ? dsChip(layout.rl[channel], dsReadings) : null),
         h('div', { class: 'lbl' }, 'Manual valve override'),
-        h('div', {}, slider, ' ', output),
+        h('div', { class: 'slider-row' },
+          stepButton(-VALVE_STEP, '−', 'Decrease valve position by ' + VALVE_STEP + ' %'),
+          slider,
+          stepButton(VALVE_STEP, '+', 'Increase valve position by ' + VALVE_STEP + ' %'),
+          output),
         // "disabled: ''" sets the attribute; null omits it.
         // Set is possible only on a calibrated valve that is not moving.
         h('button', {
