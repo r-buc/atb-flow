@@ -56,7 +56,7 @@ class MockTasmota
     var _wire_scan_enabled
     var _drivers
     var web_buf
-    var _ble_alias_supported
+    var _ble_alias_ready
 
     def init()
         self._cmds              = {}
@@ -71,7 +71,7 @@ class MockTasmota
         self._wire_scan_enabled = true
         self._drivers           = []
         self.web_buf            = ""
-        self._ble_alias_supported = true
+        self._ble_alias_ready   = true
     end
 
     def add_driver(d)
@@ -86,24 +86,8 @@ class MockTasmota
         var cmd = str(command_str)
         self._cmd_log.push(cmd)
         if cmd == "BLEAlias"
-            if self._ble_alias_supported
-                return {}
-            end
-            return {"Command": "Unknown", "Input": "BLEALIAS"}
-        end
-        if cmd == "MI32Option0"
-            if global.mock_mi32_ready == false
-                return {"Command": "Unknown", "Input": "MI32OPTION0"}
-            end
-            return {"MI32Option0": 1}
-        end
-        if string.startswith(cmd, "MI32Name")
-            var sep = string.find(cmd, " ")
-            var head = sep >= 0 ? cmd[0..sep-1] : cmd
-            var name = sep >= 0 ? cmd[sep+1..size(cmd)-1] : ""
-            var slot = int(head[8..size(head)-1])
-            if global.mock_mi32 != nil && slot >= 0 && slot < size(global.mock_mi32)
-                global.mock_mi32[slot]["name"] = name == "" ? nil : name
+            if !self._ble_alias_ready
+                return {"Command": "Unknown", "Input": "BLEALIAS"}
             end
             return {}
         end

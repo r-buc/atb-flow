@@ -28,11 +28,12 @@ applyTo: "**/*.be"
 - The ESP32 Bluetooth build (`xsns_62_esp32_mi_ble.ino`) does not expose BLE sensors through `tasmota.read_sensors()`; its `FUNC_JSON_APPEND` handler is a no-op. Values arrive as rule events.
 - Trigger on the always-present `Time` key (`tasmota.add_rule("Time", ...)`) and read the full event map from the callback's third argument. Do not use a wildcard-first-key pattern like `?#mac`: map iteration order is undefined and `Time` is usually first, so the rule silently never fires. BLE driver status messages (for example `BLEOperation`) also carry a MAC; only cache entries that contain a measurement.
 
-## MI32 driver selection and naming
+## BLE driver and naming
 
-- The ATB-Flow target defines `USE_MI_EXT_GUI`, which disables `USE_BLE_ESP32`. The active driver is `xsns_62_esp32_mi.ino` (`#ifndef USE_BLE_ESP32`), which exposes sensors through `read_sensors()`/`SENSOR` and has **no** `BLEAlias` or `MI32Period` commands.
-- Name sensors with `MI32Name<slot> <name>` and persist with `MI32Cfg` (`/mi32cfg`). Map MAC to slot with `MI32.get_MAC(slot).tohex()` and read names with `MI32.get_name(slot)`; `MI32Name<slot>` without a value clears the name.
-- MI32 commands are not dispatched until `MI32Init` (after WiFi connects). Probe `MI32Option0` and retry before applying names at boot.
+- The ATB-Flow target uses `USE_BLE_ESP32` (`xsns_62_esp32_mi_ble.ino`); `USE_MI_EXT_GUI` is not set, so the legacy MI32 driver is absent.
+- Name sensors with `BLEAlias <MAC>=<name>`; clear with `BLEAlias <MAC>`. Aliases are RAM-only and are re-applied at boot by `sensors.be`.
+- `MI32Period <seconds>` controls the publish interval; SENSOR messages contain at most four sensors.
+- Do not add legacy `MI32Name`/`MI32Cfg` compatibility paths.
 
 ## Motor control
 

@@ -51,7 +51,7 @@ check("Alias name sanitized",                  sm._alias_name("Bad Room, x", 32)
 check("Alias name truncated",                  sm._alias_name("abcdefghijklmnopq", 16) == "abcdefghijklmnop")
 
 # ---------------------------------------------------------------------------
-# 2. SensorScan (DS18B20 + MI32 BLE via both TELE rule and read_sensors)
+# 2. SensorScan (DS18B20 via read_sensors + BLE via SENSOR rule events)
 # ---------------------------------------------------------------------------
 print("\n[2] SensorScan Parsing")
 var now_local = global.tasmota.rtc()['local']
@@ -60,6 +60,13 @@ global.tasmota._sensors_json = json.dump({
     "DS18B20-1": {"Id": "3c01f0961234", "Temperature": 32.1},
     "DS18B20-2": {"Id": "3C01F0965678", "Temperature": 28.4},
     "DS18B20-3": {"Id": "3C01F0969ABC", "Temperature": 27.9},
+    # Legacy MI32 entries in read_sensors() must be ignored by the BLE_ESP32 build.
+    "LegacyBLE": {"MAC": "A4C138000099", "Temperature": 99.0}
+})
+
+# BLE_ESP32 publishes BLE sensors as SENSOR rule events, not through read_sensors().
+global.tasmota.emit_ble_tele({
+    "Time": "2026-11-21T20:55:00",
     "ATC-123456": {
         "Temperature": 22.5,
         "Humidity": 50.0,
@@ -79,7 +86,7 @@ global.tasmota._sensors_json = json.dump({
     }
 })
 
-# Also simulate USE_BLE_ESP32 rule event with lowercase "mac" and no per-sensor "Time"
+# Lowercase "mac" and no per-sensor "Time" (BTHome layout)
 global.tasmota.emit_ble_tele({
     "Time": "2026-11-21T20:55:00",
     "ATC998877": {
@@ -99,7 +106,8 @@ check("BLE status message without readings ignored", !sm.read_raw()['ble'].conta
 global.tasmota._cmds['SensorScan']('SensorScan', 1, '')
 var scan = json.load(global.tasmota.last_response)['SensorScan']
 check("SensorScan found 3 DS18B20 sensors",    size(scan['ds18b20']) == 3)
-check("SensorScan found 3 BLE sensors (2 read_sensors + 1 rule)", size(scan['ble']) == 3)
+check("SensorScan found 3 BLE sensors (SENSOR rules)", size(scan['ble']) == 3)
+check("read_sensors BLE entries ignored",       !sm.read_raw()['ble'].contains('A4C138000099'))
 
 # Verify Magnus dew-point calculation when DewPoint is absent in BLE JSON
 # T = 22.5 C, RH = 50% -> Td ~ 11.57 C
@@ -224,7 +232,6 @@ check("Deleted RL ch 2 removed",               !sm.config['ds18b20']['rl'].conta
 import autoexec
 global.tasmota.run_timers()
 check("global.sensors populated by autoexec.be", global.sensors != nil)
-check("MI32Period not sent (unsupported by MI32 driver)", global.tasmota._cmd_log.find("MI32Period 60") == nil)
 check("BLEAlias set for room sensor",          global.tasmota._cmd_log.find("BLEAlias A4C138123456=wohnzimmer") != nil)
 check("DS18Alias set for flow sensor",         global.tasmota._cmd_log.find("DS18Alias FFFF3C01F096123428,Vorlauf") != nil)
 check("DS18Alias set for return sensor",       global.tasmota._cmd_log.find("DS18Alias FFFF3C01F096567828,RL1_wohnzimmer") != nil)
@@ -241,47 +248,20 @@ check("stale BLEAlias removed",                removed_ble)
 check("stale DS18Alias removed",               removed_ds)
 
 # ---------------------------------------------------------------------------
-# 7. MI32 name fallback when the firmware lacks BLEAlias
+# 7. Boot alias retry until the BLE driver is ready
 # ---------------------------------------------------------------------------
-print("\n[7] MI32 Alias Fallback")
-global.tasmota._ble_alias_supported = false
-global.mock_mi32 = [
-    {"mac": "A4C138BAE90C", "name": "BTHOME"},
-    {"mac": "A4C1387254E9", "name": "LYWSD03"}
-]
-sm.config["rooms"]["miroom"] = {
-    "mac": "A4C138BAE90C",
-    "channels": [],
-    "allow_cooling": true,
-    "host_hkv": false
-}
-sm._applied_ble_aliases = {}
-sm.apply_aliases()
-check("MI32Name set for room sensor",          global.tasmota._cmd_log.find("MI32Name0 miroom") != nil)
-check("MI32 config persisted after rename",    global.tasmota._cmd_log.find("MI32Cfg") != nil)
-
-sm.config["rooms"].remove("miroom")
-sm.apply_aliases()
-check("stale MI32Name removed",                global.tasmota._cmd_log.find("MI32Name0") != nil)
-
-# The BLE driver initializes only after WiFi connects; retry until it is ready
-global.mock_mi32 = []
-global.mock_mi32_ready = false
+print("\n[7] Boot Alias Retry")
+global.tasmota._ble_alias_ready = false
 sm.config["rooms"]["retryroom"] = {"mac": "A4C138BAE90C", "channels": [], "allow_cooling": true, "host_hkv": false}
 sm._applied_ble_aliases = {}
-sm._boot_aliases(3)
-check("BLE alias not applied before driver ready", global.tasmota._cmd_log.find("MI32Name0 retryroom") == nil)
-check("BLE alias retry scheduled while driver initializes", size(global.tasmota._timers) > 0)
-global.mock_mi32 = [{"mac": "A4C138BAE90C", "name": "BTHOME"}]
-global.mock_mi32_ready = true
+sm._boot_aliases(2)
+check("BLE alias deferred until driver ready", global.tasmota._cmd_log.find("BLEAlias A4C138BAE90C=retryroom") == nil)
+check("BLE alias retry scheduled",             size(global.tasmota._timers) > 0)
+global.tasmota._ble_alias_ready = true
 global.tasmota.run_timers()
-check("MI32Name applied on retry",             global.tasmota._cmd_log.find("MI32Name0 retryroom") != nil)
-
-# Empty device list must not raise during boot
-global.mock_mi32 = nil
-sm.config["rooms"]["miroom"] = {"mac": "A4C138BAE90C", "channels": [], "allow_cooling": true, "host_hkv": false}
+check("BLE alias applied on retry",            global.tasmota._cmd_log.find("BLEAlias A4C138BAE90C=retryroom") != nil)
+sm.config["rooms"].remove("retryroom")
 sm.apply_aliases()
-check("empty MI32 device list tolerated",       true)
 
 # Cleanup temp config file
 try os.remove(test_cfg_path) except .. end

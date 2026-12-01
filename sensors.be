@@ -11,7 +11,6 @@ class SensorManager
   var config_path, config, max_age_s
   var _ble_last_seen, _ble_cache
   var _applied_ble_aliases, _applied_ds_aliases
-  var _ble_alias_warned
 
   def init(config_path)
     self.config_path = (config_path != nil && config_path != "") ? str(config_path) : "sensors.json"
@@ -20,7 +19,6 @@ class SensorManager
     self._ble_cache = {}
     self._applied_ble_aliases = {}
     self._applied_ds_aliases = {}
-    self._ble_alias_warned = false
     self.config = self._default_config()
     self._load_config()
 
@@ -29,17 +27,15 @@ class SensorManager
     tasmota.add_cmd('SensorWaterbath', /cmd, idx, payload -> self.cmd_sensor_waterbath(payload))
     tasmota.add_cmd('SensorStatus',    /cmd, idx, payload -> self.cmd_sensor_status())
 
-    # tasmota32s3-bluetooth.bin (USE_BLE_ESP32 / xsns_62_esp32_mi_ble.ino) publishes BLE
-    # sensors via TELE/SENSOR rule events rather than tasmota.read_sensors() (FUNC_JSON_APPEND).
-    # The sensor name key varies per device and map iteration order is not stable, but every
-    # SENSOR payload starts with a "Time" key, so a single-key rule fires for all of them.
+    # BLE_ESP32 publishes sensors as top-level SENSOR rule events, not through
+    # tasmota.read_sensors(). The sensor key varies, but every SENSOR payload
+    # starts with "Time", so one rule fires for all of them.
     try
       tasmota.add_rule("Time", /val, trig, payload -> self._on_ble_rule(payload), "atb_sensors_tele")
     except ..
     end
 
-    # DS18x20 aliases are RAM-only, and the BLE driver initializes only after
-    # WiFi connects; retry until its alias API becomes available.
+    # Aliases are RAM-only; retry until the BLE driver and 1-Wire scan are ready.
     try
       tasmota.set_timer(self.BOOT_ALIAS_RETRY_MS, / -> self._boot_aliases(self.BOOT_ALIAS_RETRIES))
     except ..
@@ -48,17 +44,18 @@ class SensorManager
 
   def _boot_aliases(remaining)
     self._apply_ds18_aliases()
-    if self._apply_ble_aliases()
+    if self._ble_aliases_ready()
+      self._apply_ble_aliases()
       return
     end
-    if remaining <= 0
-      if !self._ble_alias_warned
-        log("SENS: BLE aliases not applied; BLEAlias/MI32 unavailable or sensor not discovered", 2)
-        self._ble_alias_warned = true
-      end
-      return
-    end
+    if remaining <= 0 return end
     tasmota.set_timer(self.BOOT_ALIAS_RETRY_MS, / -> self._boot_aliases(remaining - 1))
+  end
+
+  # BLEAlias is only dispatched after the BLE driver has initialized.
+  def _ble_aliases_ready()
+    var res = tasmota.cmd("BLEAlias", true)
+    return self._is_map(res) && !res.contains("Command")
   end
 
   # Alias names are used as Tasmota JSON keys and MQTT fragments, so keep them
@@ -83,72 +80,6 @@ class SensorManager
     return nil
   end
 
-  # The legacy BLE driver exposes BLEAlias; the MI32 driver selected by
-  # USE_MI_EXT_GUI does not and uses per-slot names instead.
-  def _ble_alias_available()
-    var res = tasmota.cmd("BLEAlias", true)
-    return self._is_map(res) && !res.contains("Command")
-  end
-
-  # MI32 names persist in /mi32cfg, so only names that differ are rewritten.
-  # Result: {MAC: {"slot": slot, "name": name}} or nil without the MI32 Berry module.
-  def _mi32_devices()
-    var devices = nil
-    try
-      import MI32
-      devices = {}
-      var count = MI32.devices()
-      var slot = 0
-      while slot < count
-        var mac = MI32.get_MAC(slot)
-        if mac != nil
-          devices[mac.tohex()] = {"slot": slot, "name": str(MI32.get_name(slot))}
-        end
-        slot += 1
-      end
-    except ..
-      devices = nil
-    end
-    return devices
-  end
-
-  # MI32Name/MI32Cfg are only dispatched after MI32Init marks the driver ready.
-  # MI32Option0 without payload is a read-only readiness probe.
-  def _mi32_ready()
-    var res = tasmota.cmd("MI32Option0", true)
-    return self._is_map(res) && !res.contains("Command")
-  end
-
-  def _apply_mi32_aliases(wanted)
-    var devices = self._mi32_devices()
-    if devices == nil || !self._mi32_ready()
-      return false
-    end
-    if size(devices) == 0
-      return size(wanted) == 0
-    end
-
-    var changed = false
-    for mac : wanted.keys()
-      var dev = devices.find(mac)
-      if dev == nil || dev["name"] == wanted[mac] continue end
-      tasmota.cmd(string.format("MI32Name%d %s", dev["slot"], wanted[mac]), true)
-      changed = true
-    end
-    # Drop names this app applied earlier for sensors no longer assigned to a room.
-    for mac : self._applied_ble_aliases.keys()
-      if wanted.contains(mac) continue end
-      var dev = devices.find(mac)
-      if dev == nil || dev["name"] != self._applied_ble_aliases[mac] continue end
-      tasmota.cmd(string.format("MI32Name%d", dev["slot"]), true)
-      changed = true
-    end
-    if changed
-      tasmota.cmd("MI32Cfg", true)
-    end
-    return true
-  end
-
   def _apply_ble_aliases()
     var wanted = {}
     for room : self.config["rooms"].keys()
@@ -157,23 +88,16 @@ class SensorManager
       wanted[mac] = self._alias_name(room, self.BLE_ALIAS_MAX)
     end
 
-    var applied = false
-    if self._ble_alias_available()
-      # Drop aliases this app applied earlier for sensors no longer assigned to a room.
-      for mac : self._applied_ble_aliases.keys()
-        if !wanted.contains(mac)
-          tasmota.cmd("BLEAlias " + mac, true)
-        end
+    # Drop aliases this app applied earlier for sensors no longer assigned to a room.
+    for mac : self._applied_ble_aliases.keys()
+      if !wanted.contains(mac)
+        tasmota.cmd("BLEAlias " + mac, true)
       end
-      for mac : wanted.keys()
-        tasmota.cmd("BLEAlias " + mac + "=" + wanted[mac], true)
-      end
-      applied = true
-    else
-      applied = self._apply_mi32_aliases(wanted)
+    end
+    for mac : wanted.keys()
+      tasmota.cmd("BLEAlias " + mac + "=" + wanted[mac], true)
     end
     self._applied_ble_aliases = wanted
-    return applied
   end
 
   # DS18Alias needs the full 16 hex character ROM id. The sensor JSON only has
@@ -422,7 +346,6 @@ class SensorManager
       return {"ds18b20": ds, "ble": ble}
     end
 
-    var now_ms = tasmota.millis()
     for k : data.keys()
       var v = data[k]
       if type(v) != 'instance' || classname(v) != 'map'
@@ -440,13 +363,6 @@ class SensorManager
             "temp": real(v["Temperature"])
           }
         end
-        continue
-      end
-
-      # MI32 BLE entries when !USE_BLE_ESP32 (xsns_62_esp32_mi.ino includes them in read_sensors)
-      var entry = self._ingest_ble_entry(k, v, now_ms)
-      if entry != nil
-        ble[entry["mac"]] = entry
       end
     end
 

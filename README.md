@@ -60,8 +60,6 @@ Der Controller braucht einen **eigenen Tasmota-Build**, nicht das offizielle `ta
 | Board | `esp32s3-qio_qspi` | `esp32s3-qio_opi` |
 | PSRAM (8 MB) | QSPI-Konfiguration – der **OPI-PSRAM** des `N16R8` bleibt ungenutzt | OPI-PSRAM aktiv (`BOARD_HAS_PSRAM`) |
 | `DS18Alias` | nicht enthalten | `-DDS18x20_USE_ID_ALIAS` |
-| `BLEAlias` / `MI32Period` | enthält vollständigen BLE-Treiber | nicht enthalten (`USE_MI_EXT_GUI` aktiviert den MI32-Treiber) |
-| MI32-Sensor-GUI | – | `-DUSE_MI_EXT_GUI` |
 | Berry ULP | – | `-DUSE_BERRY_ULP` |
 
 Ziel-Definition: [`platformio_tasmota_cenv.ini`](https://github.com/r-buc/Tasmota/blob/master/platformio_tasmota_cenv.ini) im Fork `r-buc/Tasmota`. **Fehlende Tasmota-Features gehören in dieses Target**, nicht in die Standard-Envs.
@@ -78,7 +76,7 @@ Nach `./deploy.sh` zeigt die Tasmota-Startseite die zuletzt bestätigte, geschä
 
 Über **ATB-Flow Circuits & Rooms** auf der Startseite gelangt man im Admin-Webmodus zum Editor. Vorlauf- und Rücklauffühler, BLE-Sensoren und Heizkreise lassen sich per Drag-and-drop oder durch Antippen und anschließende Auswahl eines Felds zuordnen. **Save layout** speichert die Zuordnung und optionalen Raum-Solltemperaturen (5–30 °C) in `sensors.json`. Die Solltemperaturen lösen noch keine automatische Regelung aus.
 
-Beim Speichern des Layouts und bei jedem Boot setzt `sensors.be` die Sensor-Namen passend zur Zuordnung: Der ATB-Flow-Build nutzt den MI32-Treiber und benennt BLE-Raumsensoren per `MI32Name<Slot> <Raum>`; die Namen werden nur bei Änderungen über `MI32Cfg` in `/mi32cfg` persistiert. `DS18Alias` setzt `Vorlauf` für den Vorlauffühler und `RL<Heizkreis>_<Raum>` für die Rücklauffühler. Nicht mehr zugeordnete Namen werden entfernt. `DS18Alias` ist nur in einer Firmware mit `DS18x20_USE_ID_ALIAS` verfügbar (siehe [Firmware](#-firmware)) – ohne diese Unterstützung wird beim Boot ein Log-Hinweis geschrieben und nur der BLE-Name gesetzt.
+Beim Speichern des Layouts und bei jedem Boot setzt `sensors.be` die Sensor-Namen passend zur Zuordnung: Der ATB-Flow-Build nutzt den BLE-Treiber (`USE_BLE_ESP32`, MI32/BTHome-Empfänger) und benennt BLE-Raumsensoren per `BLEAlias <MAC>=<Raum>`. Die Aliase sind RAM-only und werden bei jedem Boot neu gesetzt. `DS18Alias` setzt `Vorlauf` für den Vorlauffühler und `RL<Heizkreis>_<Raum>` für die Rücklauffühler. Nicht mehr zugeordnete Namen werden entfernt. `DS18Alias` ist nur in einer Firmware mit `DS18x20_USE_ID_ALIAS` verfügbar (siehe [Firmware](#-firmware)) – ohne diese Unterstützung wird beim Boot ein Log-Hinweis geschrieben und nur der BLE-Name gesetzt.
 
 **Set** fährt ein kalibriertes Ventil manuell auf den gewählten Öffnungsgrad (ganzzahlig, `0–100 %`) und speichert den Sollwert unter `circuits` in `sensors.json`. **Clear** löscht die manuelle Vorgabe, ohne das Ventil zu bewegen. Beim Neustart wird kein Stellbefehl wiederholt. Bei Handbetrieb den erforderlichen Mindestvolumenstrom der Wärmepumpe beachten.
 
@@ -88,11 +86,11 @@ Beim Speichern des Layouts und bei jedem Boot setzt `sensors.be` die Sensor-Name
   * `ValveCal <ch>` – Vollautomatische, schwellwertfreie Kalibrierung direkt auf dem ESP32-S3 (Homing, Schließ-/Öffnungshub mit `O(N)`-Kniepunkt-Erkennung, Persistenz in `valve_profile.json`).
   * `ValvePos {"ch":1,"pos":50}` – Stetige Ventilpositionierung nach **Öffnungsgrad** (`pos` ganzzahlig `0–100`; `0 %` = vollständig geschlossen, `100 %` = vollständig geöffnet am Touch-Point) inkl. Endlagen-Drift-Eliminierung.
   * `ValveStatus [ch]` – Aktueller Status und gespeicherte Kanalprofile.
-  * `SensorScan` – Listet alle erkannten 1-Wire-`DS18B20` (inkl. 12-stelliger `Id`) und passiven BLE-Raumsensoren (`MI32`, inkl. `MAC`, Temp, rH%, RSSI) inkl. aktueller Zuordnung auf.
+  * `SensorScan` – Listet alle erkannten 1-Wire-`DS18B20` (inkl. 12-stelliger `Id`) und passiven BLE-Raumsensoren (MI32/BTHome, inkl. `MAC`, Temp, rH%, RSSI) inkl. aktueller Zuordnung auf.
   * `SensorMap <json>` – Persistentes Mapping in `sensors.json` für Vorlauf (`{"vl":"<ID>"}`), Rücklauf (`{"ch":1,"id":"<ID>"}`) und BLE-Raumsensoren (`{"room":"wohnzimmer","mac":"A4:C1:38:...","channels":[1,2],"allow_cooling":true,"host_hkv":false}`).
   * `SensorWaterbath [ref_temp]` – Wasserbad-Offset-Abgleich aller gemappten `DS18B20` (gegen Mittelwert oder Referenztemperatur) inkl. Persistenz in `sensors.json`.
   * `SensorStatus` – Kalibrierte Vor-/Rücklauftemperaturen inkl. $\Delta T$, Raumwerte inkl. Taupunkt (Magnus-Formel) und 20-Min.-*Max-Age*-Prüfung (`stale`).
-  * `./deploy.sh --setup-template` – Konfiguriert das Tasmota-GPIO-Template (`GPIO4` DS18x20, `GPIO8/9` I2C), deaktiviert natives INA219-Polling (`I2CDriver14 0`) und aktiviert BLE `MI32` (`SetOption115 1`). MI32-Sensoren werden im `TelePeriod` (Standard 300 s) gemeldet.
+  * `./deploy.sh --setup-template` – Konfiguriert das Tasmota-GPIO-Template (`GPIO4` DS18x20, `GPIO8/9` I2C), deaktiviert natives INA219-Polling (`I2CDriver14 0`) und aktiviert BLE `MI32` (`SetOption115 1`). BLE-Sensoren werden im `MI32Period` gemeldet (Standard: `TelePeriod`, 300 s).
 * **`tools/profile_valve.py`** – Remote Auto-Profiling & schwellwertfreie Ventilkalibrierung inkl. ASCII-Stromprofil und Trace-Export über das ESP32-S3 Tasmota-Gateway.
 * **`tools/drive_valve.py`** – Minimales Live-CLI zum direkten Auf-/Zufahren eines Kanals mit zeilenweiser Stromausgabe und automatischem Cutoff.
 * **`tools/telink_mi_flasher.py`** – Linux-CLI-Port von `pvvx/TelinkMiFlasher.html` (inkl. Xiaomi-Firmware `2.1.1_0159` Mi-Token-Login & `sign_2.1.1_0159c.bin` OTA-Unlock):
