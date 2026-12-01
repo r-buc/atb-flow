@@ -429,8 +429,9 @@ class SensorManager
         continue
       end
 
-      # 1-Wire DS18B20 entries: "DS18B20" or "DS18B20-1", "DS18B20-2", ...
-      if string.startswith(k, "DS18B20") && v.contains("Id") && v.contains("Temperature")
+      # DS18B20 aliases replace the JSON key ("Vorlauf", "RL1_DG2", ...),
+      # so identify 1-Wire entries by Id/Temperature rather than the key prefix.
+      if v.contains("Id") && v.contains("Temperature") && !v.contains("MAC")
         var sid = self.normalize_id(v["Id"])
         if sid != "" && v["Temperature"] != nil
           ds[sid] = {

@@ -147,6 +147,13 @@ check("RL2 delta_t == 4.2",                    near(st['rl']['2']['delta_t'], 4.
 check("No unmapped DS18B20 left",              size(st['unmapped_ds18b20']) == 0)
 check("1 unmapped BLE sensor (ATC998877)",     size(st['unmapped_ble']) == 1)
 
+# DS18Alias replaces the JSON key with the alias name; the Id still identifies it.
+global.tasmota._sensors_json = json.dump({
+    "Vorlauf": {"Id": "3c01f0961234", "Temperature": 31.7}
+})
+var aliased_ds = sm.read_raw()['ds18b20']
+check("Aliased DS18B20 key parsed",           aliased_ds.contains('3C01F0961234') && near(aliased_ds['3C01F0961234']['temp'], 31.7, 0.01))
+
 # Simulate BLE rule sensor aging past 20 min via millis()
 sm.config['rooms']['flur'] = {"mac": "A4C138998877", "channels": [3], "allow_cooling": true, "host_hkv": false}
 global.tasmota._cmds['SensorStatus']('SensorStatus', 1, '')
